@@ -4968,6 +4968,51 @@ async function handleGetCredits(callbackQuery, userId) {
           { text: 'Find AI Credits', url: 'https://findaicredits.com' }
         ],
         [
+          { text: 'Secret', url: 'https://www.joinsecret.com/' }
+        ],
+        [
+          { text: 'NachoNacho', url: 'https://nachonacho.com/' }
+        ],
+        [
+          { text: 'FounderPass', url: 'https://www.founderpass.com/' }
+        ],
+        [
+          { text: 'Cloud Credits', url: 'https://cloudcredits.io/' }
+        ],
+        [
+          { text: 'Startup Perks', url: 'https://www.startup-perks.com/' }
+        ],
+        [
+          { text: 'F6S Deals', url: 'https://www.f6s.com/deals' }
+        ],
+        [
+          { text: 'OpenVC', url: 'https://www.openvc.app/' }
+        ],
+        [
+          { text: 'NVIDIA Inception', url: 'https://www.nvidia.com/en-us/startups/' }
+        ],
+        [
+          { text: 'Microsoft for Startups', url: 'https://foundershub.startups.microsoft.com/' }
+        ],
+        [
+          { text: 'Google Cloud for Startups', url: 'https://cloud.google.com/startup' }
+        ],
+        [
+          { text: 'AWS Activate', url: 'https://aws.amazon.com/activate/' }
+        ],
+        [
+          { text: 'Cloudflare for Startups', url: 'https://www.cloudflare.com/lp/startups/' }
+        ],
+        [
+          { text: 'Mercury Perks', url: 'https://mercury.com/perks' }
+        ],
+        [
+          { text: 'Brex', url: 'https://www.brex.com/' }
+        ],
+        [
+          { text: 'Ramp', url: 'https://ramp.com/' }
+        ],
+        [
           { text: 'Back', callback_data: 'back' }
         ]
       ]
