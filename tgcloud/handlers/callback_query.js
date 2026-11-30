@@ -5046,6 +5046,54 @@ async function handleGetCredits(callbackQuery, userId) {
           { text: 'Ramp', url: 'https://ramp.com/' }
         ],
         [
+          { text: 'Modal', url: 'https://modal.com/pricing' }
+        ],
+        [
+          { text: 'Lightning AI', url: 'https://lightning.ai/pricing' }
+        ],
+        [
+          { text: 'Vultr ($300 Credit)', url: 'https://www.vultr.com/promo/try300/' }
+        ],
+        [
+          { text: 'Groq Console', url: 'https://console.groq.com/' }
+        ],
+        [
+          { text: 'OpenRouter', url: 'https://openrouter.ai/' }
+        ],
+        [
+          { text: 'Together AI', url: 'https://www.together.ai/pricing' }
+        ],
+        [
+          { text: 'Google AI Studio', url: 'https://aistudio.google.com/' }
+        ],
+        [
+          { text: 'Hugging Face Spaces', url: 'https://huggingface.co/spaces' }
+        ],
+        [
+          { text: 'RunPod', url: 'https://www.runpod.io/' }
+        ],
+        [
+          { text: 'Lambda Labs GPU Cloud', url: 'https://lambdalabs.com/service/gpu-cloud' }
+        ],
+        [
+          { text: 'NVIDIA NIM & APIs', url: 'https://build.nvidia.com/explore/discover' }
+        ],
+        [
+          { text: 'AMD AI Developer Program', url: 'https://www.amd.com/en/developer/ai-developer-program.html' }
+        ],
+        [
+          { text: 'Replicate', url: 'https://replicate.com/pricing' }
+        ],
+        [
+          { text: 'DeepInfra', url: 'https://deepinfra.com/' }
+        ],
+        [
+          { text: 'Fireworks AI', url: 'https://www.fireworks.ai/' }
+        ],
+        [
+          { text: 'Hyperbolic', url: 'https://hyperbolic.xyz/' }
+        ],
+        [
           { text: 'Back', callback_data: 'back' }
         ]
       ]
