@@ -17,6 +17,39 @@ import { checkAndTriggerDueRecommendations } from '../lib/recommendation_service
 const OWNER_CHAT_ID = 685669468;
 
 /**
+ * Helper to edit previous bot message in-place to save chat space instead of dropping a new message.
+ * Falls back to sendMessage if editing fails (e.g. if previous message contained media or was deleted).
+ */
+async function editOrReply(callbackQuery, options) {
+  if (callbackQuery && callbackQuery.message && callbackQuery.message.message_id) {
+    try {
+      return await api.editMessageText({
+        chat_id: callbackQuery.message.chat.id,
+        message_id: callbackQuery.message.message_id,
+        text: options.text,
+        parse_mode: options.parse_mode,
+        reply_markup: options.reply_markup,
+        disable_web_page_preview: options.disable_web_page_preview
+      });
+    } catch (e) {
+      const err = (e && (e.message || e.description)) || '';
+      if (err.includes('message is not modified')) {
+        return null;
+      }
+      try {
+        await api.deleteMessage({
+          chat_id: callbackQuery.message.chat.id,
+          message_id: callbackQuery.message.message_id
+        });
+      } catch (_) {}
+      return await api.sendMessage(options);
+    }
+  }
+  return await api.sendMessage(options);
+}
+
+
+/**
  * Top funny meme / sticker reaction types definition
  * Emojis and labels representing popular funny sticker emotions (lol/dead, mindblown, chad/cool, shocked/crying)
  */
@@ -57,7 +90,7 @@ function findContentStructureForChannel(structures, channelId) {
   return structures.find(s => !s.channel_id) || structures[0] || null;
 }
 
-async function showContentStructureLanguagePicker(chatId, callbackPrefix, backData, title, currentLang = null) {
+async function showContentStructureLanguagePicker(chatId, callbackPrefix, backData, title, currentLang = null, callbackQuery = null) {
   const langButton = (code) => ({
     text: `${currentLang === code ? '✅ ' : ''}${CONTENT_STRUCTURE_LANGUAGES[code].label}`,
     callback_data: `${callbackPrefix}_${code}`
@@ -67,7 +100,7 @@ async function showContentStructureLanguagePicker(chatId, callbackPrefix, backDa
     [langButton('om'), langButton('en')],
     [{ text: '« Back', callback_data: backData }]
   ];
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `🌐 <b>${title}</b>\n\nChoose the language for generated news posts based on this content structure.`,
     parse_mode: 'HTML',
@@ -86,7 +119,7 @@ export function buildPostReactionKeyboard(postId, counts = {}) {
 /**
  * Helper function to show the main menu for public users
  */
-async function showMainMenu(chatId, isOwner = false) {
+async function showMainMenu(chatId, isOwner = false, callbackQuery = null) {
   const keyboard = [
     [
       { text: 'Content', callback_data: 'generate_content' },
@@ -116,7 +149,7 @@ async function showMainMenu(chatId, isOwner = false) {
     ]);
   }
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: 'TF Content Creator\n\nWhat would you like to do?',
     reply_markup: {
@@ -128,8 +161,8 @@ async function showMainMenu(chatId, isOwner = false) {
 /**
  * Helper function to show the guest menu
  */
-async function showGuestMenu(chatId) {
-  await api.sendMessage({
+async function showGuestMenu(chatId, callbackQuery = null) {
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: ' TF Guest Mode\n\n',
     reply_markup: {
@@ -157,7 +190,7 @@ async function showGuestMenu(chatId) {
 /**
  * Helper to show the channel picker used when adding a repetitive task
  */
-async function showRepChannelPicker(chatId, telegramUserId) {
+async function showRepChannelPicker(chatId, telegramUserId, callbackQuery = null) {
   const user = await getUserByTelegramId(telegramUserId);
   const userChannels = await getUserChannels(user.id);
   const keyboard = userChannels.map(c => [{
@@ -167,7 +200,7 @@ async function showRepChannelPicker(chatId, telegramUserId) {
   keyboard.push([{ text: '➕ Add Channel', callback_data: 'add_channel' }]);
   keyboard.push([{ text: 'Back', callback_data: 'repetitive_task' }]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `🔁 <b>Select Channel for Repetitive Task</b>\n\nChoose the channel where you want your repetitive announcement or message posted periodically:`,
     parse_mode: 'HTML',
@@ -200,8 +233,8 @@ async function showNextArticle(callbackQuery, platformId, currentIndex) {
   }
 
   if (!platform) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Platform not found.',
       reply_markup: {
         inline_keyboard: [
@@ -216,8 +249,8 @@ async function showNextArticle(callbackQuery, platformId, currentIndex) {
 
   try {
     // Show loading message
-    const loadingMessage = await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    const loadingMessage = await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Fetching next article from ${platform.name}...`,
     });
 
@@ -229,8 +262,8 @@ async function showNextArticle(callbackQuery, platformId, currentIndex) {
         chat_id: callbackQuery.message.chat.id,
         message_id: loadingMessage.message_id,
       });
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' No more articles from this platform.',
         reply_markup: {
           inline_keyboard: [
@@ -372,8 +405,8 @@ async function showNextArticle(callbackQuery, platformId, currentIndex) {
             });
           } catch (photoError) {
             console.error('Failed to send photo, falling back to text:', photoError.message);
-            await api.sendMessage({
-              chat_id: callbackQuery.message.chat.id,
+            await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
               text: articleText,
               parse_mode: 'HTML',
               reply_markup: {
@@ -382,8 +415,8 @@ async function showNextArticle(callbackQuery, platformId, currentIndex) {
             });
           }
         } else {
-          await api.sendMessage({
-            chat_id: callbackQuery.message.chat.id,
+          await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
             text: articleText,
             parse_mode: 'HTML',
             reply_markup: {
@@ -406,8 +439,8 @@ async function showNextArticle(callbackQuery, platformId, currentIndex) {
       } catch (photoError) {
         console.error('Failed to send photo, falling back to text:', photoError.message);
         // Fallback to text if photo fails
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: articleText,
           parse_mode: 'HTML',
           reply_markup: {
@@ -416,8 +449,8 @@ async function showNextArticle(callbackQuery, platformId, currentIndex) {
         });
       }
     } else {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: articleText,
         parse_mode: 'HTML',
         reply_markup: {
@@ -428,8 +461,8 @@ async function showNextArticle(callbackQuery, platformId, currentIndex) {
 
   } catch (error) {
     console.error('Error showing next article:', error);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Failed to load next article: ${error.message}`,
       reply_markup: {
         inline_keyboard: [
@@ -529,15 +562,15 @@ export default async function (callbackQuery, ctx) {
     // Check if user has already completed onboarding
     if (user && user.onboarding_step === 'completed') {
       await updateUserType(userId, 'user');
-      await showMainMenu(callbackQuery.message.chat.id, userId === OWNER_CHAT_ID);
+      await showMainMenu(callbackQuery.message.chat.id, userId === OWNER_CHAT_ID, callbackQuery);
       return;
     }
 
     // Only start onboarding for new users
     await updateUserType(userId, 'user');
     await updateUserOnboardingStep(userId, 'join_channel');
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'User Mode Selected!\n\nTo get started, please join our TF channel first:',
       reply_markup: {
         inline_keyboard: [
@@ -559,15 +592,15 @@ export default async function (callbackQuery, ctx) {
     // Check if user has already completed onboarding
     if (user && user.onboarding_step === 'completed') {
       await updateUserType(userId, 'guest');
-      await showGuestMenu(callbackQuery.message.chat.id);
+      await showGuestMenu(callbackQuery.message.chat.id, callbackQuery);
       return;
     }
 
     // Only set onboarding for new users
     await updateUserType(userId, 'guest');
     await updateUserOnboardingStep(userId, 'guest_ready');
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Guest Mode Activated!\n\nYou can now browse and translate news without setting up a channel.',
       reply_markup: {
         inline_keyboard: [
@@ -585,8 +618,8 @@ export default async function (callbackQuery, ctx) {
   }
 
   if (data === 'refresh_user_type') {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Welcome to TF',
       reply_markup: {
         inline_keyboard: [
@@ -612,14 +645,14 @@ export default async function (callbackQuery, ctx) {
     // Check if user has already completed onboarding
     if (user && user.onboarding_step === 'completed') {
       await updateUserType(userId, 'user');
-      await showMainMenu(callbackQuery.message.chat.id, userId === OWNER_CHAT_ID);
+      await showMainMenu(callbackQuery.message.chat.id, userId === OWNER_CHAT_ID, callbackQuery);
       return;
     }
 
     await updateUserType(userId, 'user');
     await updateUserOnboardingStep(userId, 'join_channel');
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Switching to User Mode...\n\nTo get started, please join our TF channel first:',
       reply_markup: {
         inline_keyboard: [
@@ -641,15 +674,15 @@ export default async function (callbackQuery, ctx) {
     // Check if user has already completed onboarding
     if (user && user.onboarding_step === 'completed') {
       await updateUserType(userId, 'guest');
-      await showGuestMenu(callbackQuery.message.chat.id);
+      await showGuestMenu(callbackQuery.message.chat.id, callbackQuery);
       return;
     }
 
     // Only set onboarding for new users
     await updateUserType(userId, 'guest');
     await updateUserOnboardingStep(userId, 'guest_ready');
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Switched to Guest Mode!\n\nYou can now browse and translate news without setting up a channel.',
       reply_markup: {
         inline_keyboard: [
@@ -679,7 +712,7 @@ export default async function (callbackQuery, ctx) {
   if (data === 'refresh_menu') {
     const user = await getUserByTelegramId(userId);
     if (user && user.user_type === 'user' && user.onboarding_step === 'completed') {
-      await showMainMenu(callbackQuery.message.chat.id, userId === OWNER_CHAT_ID);
+      await showMainMenu(callbackQuery.message.chat.id, userId === OWNER_CHAT_ID, callbackQuery);
     }
     return;
   }
@@ -687,7 +720,7 @@ export default async function (callbackQuery, ctx) {
   if (data === 'refresh_guest_menu') {
     const user = await getUserByTelegramId(userId);
     if (user && user.user_type === 'guest') {
-      await showGuestMenu(callbackQuery.message.chat.id);
+      await showGuestMenu(callbackQuery.message.chat.id, callbackQuery);
     }
     return;
   }
@@ -763,8 +796,8 @@ export default async function (callbackQuery, ctx) {
     const platformId = parts.slice(0, -1).join('_');
     const currentIndex = parseInt(parts[parts.length - 1], 10);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: '🌐 <b>Choose Translation Language:</b>\n\nSelect which language you want to directly translate this article to (exact content preserved):',
       parse_mode: 'HTML',
       reply_markup: {
@@ -793,8 +826,8 @@ export default async function (callbackQuery, ctx) {
   }
 
   if (data === 'direct_translate_menu') {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: '🌐 <b>Direct Translation</b>\n\nChoose your target language for direct translation without content modification:',
       parse_mode: 'HTML',
       reply_markup: {
@@ -821,8 +854,8 @@ export default async function (callbackQuery, ctx) {
     const lang = data.replace('direct_translate_lang_', '');
     const langInfo = SUPPORTED_LANGUAGES[lang] || SUPPORTED_LANGUAGES.am;
     await setPendingChannelAdd(userId, `waiting_direct_${lang}`);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `🌐 <b>Direct Translation to ${langInfo.label}</b>\n\nSend or forward any English text, news article, or message here.\n\nThe bot will directly translate it to natural ${langInfo.name} without modifying, summarizing, or changing any of the content.`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -871,8 +904,8 @@ export default async function (callbackQuery, ctx) {
       { text: 'Back', callback_data: 'back' }
     ]);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Select a news category:',
       reply_markup: {
         inline_keyboard: keyboard
@@ -901,8 +934,8 @@ export default async function (callbackQuery, ctx) {
             isCustom: true
           }));
         } else {
-          await api.sendMessage({
-            chat_id: callbackQuery.message.chat.id,
+          await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
             text: ' You have no custom sources yet.\n\nAdd custom sources during setup or in settings.',
             reply_markup: {
               inline_keyboard: [
@@ -962,8 +995,8 @@ export default async function (callbackQuery, ctx) {
 
     const catObj = NEWS_CATEGORIES.find(c => c.id === catId);
     const catTitle = catObj ? catObj.name : (catId === 'custom' ? 'My Sources' : 'All Sources');
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `${catTitle} — Choose a source:`,
       reply_markup: {
         inline_keyboard: keyboard
@@ -995,8 +1028,8 @@ export default async function (callbackQuery, ctx) {
     }
 
     if (!platform) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Platform not found.',
         reply_markup: {
           inline_keyboard: [
@@ -1010,16 +1043,16 @@ export default async function (callbackQuery, ctx) {
     }
 
     try {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ` Fetching news from ${platform.name}...`,
       });
 
       const articles = await fetchRSSFeed(platform.url, platform.name);
 
       if (articles.length === 0) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` No news available from ${platform.name}.`,
           reply_markup: {
             inline_keyboard: [
@@ -1153,8 +1186,8 @@ export default async function (callbackQuery, ctx) {
               });
             } catch (photoError) {
               console.error('Failed to send photo, falling back to text:', photoError.message);
-              await api.sendMessage({
-                chat_id: callbackQuery.message.chat.id,
+              await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
                 text: articleText,
                 parse_mode: 'HTML',
                 reply_markup: {
@@ -1163,8 +1196,8 @@ export default async function (callbackQuery, ctx) {
               });
             }
           } else {
-            await api.sendMessage({
-              chat_id: callbackQuery.message.chat.id,
+            await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
               text: articleText,
               parse_mode: 'HTML',
               reply_markup: {
@@ -1187,8 +1220,8 @@ export default async function (callbackQuery, ctx) {
         } catch (photoError) {
           console.error('Failed to send photo, falling back to text:', photoError.message);
           // Fallback to text if photo fails
-          await api.sendMessage({
-            chat_id: callbackQuery.message.chat.id,
+          await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
             text: articleText,
             parse_mode: 'HTML',
             reply_markup: {
@@ -1197,8 +1230,8 @@ export default async function (callbackQuery, ctx) {
           });
         }
       } else {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: articleText,
           parse_mode: 'HTML',
           reply_markup: {
@@ -1209,8 +1242,8 @@ export default async function (callbackQuery, ctx) {
 
     } catch (error) {
       console.error('Error fetching news:', error);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ` Failed to fetch news: ${error.message}`,
         reply_markup: {
           inline_keyboard: [
@@ -1264,8 +1297,8 @@ export default async function (callbackQuery, ctx) {
     // the user's next message is an edit (not a random message) and retains the image
     await savePendingEdit(callbackQuery.from.id, '__waiting__', imageUrl);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Please send your edited version of the news.\n\nReply with the text you want to post.',
     });
     return;
@@ -1347,8 +1380,8 @@ export default async function (callbackQuery, ctx) {
       { text: 'Back', callback_data: 'back' }
     ]);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `Settings\n\nShow Source Link: ${showSourceLink}${isOwner ? `\nUse Dot Punctuation: ${useDotPunctuation}` : ''}\nYour Categories: ${categoriesText}\n📅 Recommendations: ${recommendationsEnabled} (${intervalText})${!isGuest ? `\nContent Structure: ${contentStructureStatus}\n📰 Auto Post: ${autoPostStatus}\n🔁 Repetitive Task: ${repetitiveStatus}\nYour Channels: ${userChannels.length}` : ''}\n\nWhat would you like to change?`,
       reply_markup: {
         inline_keyboard: keyboard
@@ -1363,8 +1396,8 @@ export default async function (callbackQuery, ctx) {
     const newValue = user?.show_source_link === 1 ? 0 : 1;
     await updateUserShowSourceLink(userId, newValue === 1);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Source link ${newValue === 1 ? 'enabled' : 'disabled'}.`,
       reply_markup: {
         inline_keyboard: [
@@ -1383,8 +1416,8 @@ export default async function (callbackQuery, ctx) {
     const newValue = user?.use_dot_punctuation === 1 ? 0 : 1;
     await updateUserDotPunctuation(userId, newValue === 1);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Dot punctuation ${newValue === 1 ? 'enabled' : 'disabled'}.`,
       reply_markup: {
         inline_keyboard: [
@@ -1409,8 +1442,8 @@ export default async function (callbackQuery, ctx) {
                          currentInterval === 480 ? 'Every 8 hours' :
                          'Every 24 hours';
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `📅 Recommendation Settings\n\nStatus: ${isEnabled ? '✅ Enabled' : '❌ Disabled'}\nFrequency: ${intervalText}\n\nYou'll receive AI-curated news digests based on your selected categories.\n\nWhat would you like to change?`,
       reply_markup: {
         inline_keyboard: [
@@ -1439,8 +1472,8 @@ export default async function (callbackQuery, ctx) {
     const currentInterval = user?.recommendation_interval || 1440;
     await updateRecommendationSettings(userId, newValue === 1, currentInterval);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Recommendations ${newValue === 1 ? 'enabled' : 'disabled'}.`,
       reply_markup: {
         inline_keyboard: [
@@ -1455,8 +1488,8 @@ export default async function (callbackQuery, ctx) {
 
   // Handle set recommendation interval
   if (data === 'set_recommendation_interval') {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'How often would you like to receive recommendations?',
       reply_markup: {
         inline_keyboard: [
@@ -1497,8 +1530,8 @@ export default async function (callbackQuery, ctx) {
                          interval === 480 ? 'Every 8 hours' :
                          'Every 24 hours';
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Frequency set to ${intervalText}.`,
       reply_markup: {
         inline_keyboard: [
@@ -1513,8 +1546,8 @@ export default async function (callbackQuery, ctx) {
 
   // Handle get recommendation now
   if (data === 'get_recommendation_now') {
-    const loading = await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    const loading = await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Fetching your personalized recommendations...',
     });
 
@@ -1527,8 +1560,8 @@ export default async function (callbackQuery, ctx) {
       });
 
       if (result.digest) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: result.digest,
           parse_mode: 'Markdown',
           reply_markup: {
@@ -1540,8 +1573,8 @@ export default async function (callbackQuery, ctx) {
           }
         });
       } else {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: result.message || 'Could not generate recommendations.',
           reply_markup: {
             inline_keyboard: [
@@ -1557,8 +1590,8 @@ export default async function (callbackQuery, ctx) {
         chat_id: callbackQuery.message.chat.id,
         message_id: loading.message_id,
       });
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ` Error: ${error.message}`,
         reply_markup: {
           inline_keyboard: [
@@ -1583,8 +1616,8 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const currentChannel = user.channel_name || user.channel_id || 'Not set';
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `✏️ <b>Edit Channel Link</b>\n\nCurrent channel: <code>${currentChannel}</code>\n\nTap <b>"📢 Choose Channel"</b> below to select your channel directly, or send your new username or link:`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -1649,8 +1682,8 @@ export default async function (callbackQuery, ctx) {
     const defaultStructure = structures.find(s => !s.channel_id) || null;
     addStructureRow('d', 'Default / All channels', defaultStructure);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `${lines.join('\n')}\n\nSelect a channel to set or manage its content structure and language.`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -1674,8 +1707,8 @@ export default async function (callbackQuery, ctx) {
       : (structures.find(s => s.channel_id === channelId) || null);
 
     if (structure) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Content Structure — ${label}\n\nLanguage: <b>${contentStructureLangName(structure.target_lang || 'am')}</b>\n\nYour current structure:\n\n${structure.structure_template}\n\nWhat would you like to do?`,
         parse_mode: 'HTML',
         reply_markup: {
@@ -1688,8 +1721,8 @@ export default async function (callbackQuery, ctx) {
         }
       });
     } else {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Content Structure — ${label}\n\nNo structure set for this channel yet. Choose a language, then send a sample post that represents the desired format and style.`,
         parse_mode: 'HTML',
         reply_markup: {
@@ -1737,8 +1770,8 @@ export default async function (callbackQuery, ctx) {
     const channel = contentStructureChannelForRef(userChannels, ref);
     const label = channel ? (channel.channel_name || channel.channel_id) : 'Default / All channels';
     const langName = contentStructureLangName(lang);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `Set Content Structure — ${label}\n\nLanguage: <b>${langName}</b>\n\nPlease send a sample post that represents your desired format and style.\n\nThis can include:\n- Your title format\n- How you structure your content\n- Any special formatting you use\n- Your tone and style`,
       parse_mode: 'HTML'
     });
@@ -1756,14 +1789,14 @@ export default async function (callbackQuery, ctx) {
       ? (structures.find(s => !s.channel_id) || null)
       : (structures.find(s => s.channel_id === channelId) || null);
     if (!structure) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'No content structure is set for this channel yet. Set the structure first, then choose its language.',
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'content_structure' }]] }
       });
       return;
     }
-    await showContentStructureLanguagePicker(callbackQuery.message.chat.id, `cs_cset_${ref}`, 'content_structure', 'Change Content Structure Language', structure.target_lang || 'am');
+    await showContentStructureLanguagePicker(callbackQuery.message.chat.id, `cs_cset_${ref}`, 'content_structure', 'Change Content Structure Language', structure.target_lang || 'am', callbackQuery);
     return;
   }
 
@@ -1781,8 +1814,8 @@ export default async function (callbackQuery, ctx) {
       : (structures.find(s => s.channel_id === channelId) || null);
     if (!structure) return;
     await saveContentStructure(user.id, structure.structure_template, lang, channelId);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `✅ Content structure language updated to <b>${contentStructureLangName(lang)}</b>.`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -1802,8 +1835,8 @@ export default async function (callbackQuery, ctx) {
     const userChannels = await getUserChannels(user.id);
     const channelId = contentStructureChannelIdForRef(userChannels, ref);
     await deleteContentStructure(user.id, channelId);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: '✅ Content structure deleted for this channel.',
       reply_markup: {
         inline_keyboard: [
@@ -1847,16 +1880,16 @@ export default async function (callbackQuery, ctx) {
       }
       keyboard.push([{ text: '« Back to Settings', callback_data: 'settings' }]);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `📰 <b>Auto Post Schedules</b>\n\nYou have <b>${autoPostSchedules.length}</b> auto post schedule${autoPostSchedules.length === 1 ? '' : 's'}. Add more to post news to multiple channels, or manage each schedule below.`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: keyboard }
       });
     } else {
       if (userChannels.length === 0) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `Auto Post\n\nYou need to add a channel first before setting up auto post.`,
           reply_markup: {
             inline_keyboard: [
@@ -1870,7 +1903,7 @@ export default async function (callbackQuery, ctx) {
           }
         });
       } else {
-        await showAutoPostAddChannelPicker(callbackQuery.message.chat.id, userId);
+        await showAutoPostAddChannelPicker(callbackQuery.message.chat.id, userId, callbackQuery);
       }
     }
     return;
@@ -1881,8 +1914,8 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const userChannels = await getUserChannels(user.id);
     if (userChannels.length === 0) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `📢 <b>Select Channel for Auto Post</b>\n\nYou need to add a channel first.`,
         parse_mode: 'HTML',
         reply_markup: {
@@ -1894,14 +1927,14 @@ export default async function (callbackQuery, ctx) {
       });
       return;
     }
-    await showAutoPostAddChannelPicker(callbackQuery.message.chat.id, userId);
+    await showAutoPostAddChannelPicker(callbackQuery.message.chat.id, userId, callbackQuery);
     return;
   }
 
   // User chose a channel for new auto post setup -> show intervals for this channel
   if (data.startsWith('ap_pick_chn_')) {
     const channelId = data.replace('ap_pick_chn_', '');
-    await showAutoPostIntervalPicker(callbackQuery.message.chat.id, channelId, false);
+    await showAutoPostIntervalPicker(callbackQuery.message.chat.id, channelId, false, callbackQuery);
     return;
   }
 
@@ -1922,8 +1955,8 @@ export default async function (callbackQuery, ctx) {
     keyboard.push([{ text: '➕ Add Channel', callback_data: 'add_channel' }]);
     keyboard.push([{ text: '« Back', callback_data: 'auto_post' }]);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `📢 <b>Change Auto Post Channel</b>\n\nSelect which channel this auto-post schedule should post to:`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -1940,8 +1973,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostSchedule(user.id, 'news');
     if (schedule) {
       await updateAutoPostSchedule(schedule.id, channelId, undefined, true);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ Channel updated to <code>${channelId}</code>!`,
         parse_mode: 'HTML',
         reply_markup: {
@@ -1969,8 +2002,8 @@ export default async function (callbackQuery, ctx) {
       `• <b>Plain numbers:</b> treated as hours (e.g. <code>2</code> = 2 hours)\n\n` +
       `<i>Type 'cancel' anytime to abort.</i>`;
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: guideText,
       parse_mode: 'HTML',
       reply_markup: {
@@ -1997,8 +2030,8 @@ export default async function (callbackQuery, ctx) {
       `• <b>Plain numbers:</b> treated as hours (e.g. <code>2</code> = 2 hours)\n\n` +
       `<i>Type 'cancel' anytime to abort.</i>`;
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: guideText,
       parse_mode: 'HTML',
       reply_markup: {
@@ -2015,20 +2048,20 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const schedule = await getAutoPostSchedule(user.id, 'news');
     if (data === 'edit_auto_post_platform' && schedule) {
-      await showAutoPostCategoryPicker(callbackQuery.message.chat.id, schedule.channel_id, schedule.interval_hours, true);
+      await showAutoPostCategoryPicker(callbackQuery.message.chat.id, schedule.channel_id, schedule.interval_hours, true, callbackQuery);
       return;
     }
     const raw = data.replace('edit_auto_post_platform_', '');
     const lastUnder = raw.lastIndexOf('_');
     const channelId = lastUnder !== -1 ? raw.substring(0, lastUnder) : (schedule ? schedule.channel_id : raw);
     const intervalHours = lastUnder !== -1 ? parseFloat(raw.substring(lastUnder + 1)) : (schedule ? schedule.interval_hours : 2);
-    await showAutoPostCategoryPicker(callbackQuery.message.chat.id, channelId, intervalHours, true);
+    await showAutoPostCategoryPicker(callbackQuery.message.chat.id, channelId, intervalHours, true, callbackQuery);
     return;
   }
 
   // Direct change of language from Auto Post settings
   if (data === 'edit_auto_post_lang' || data.startsWith('edit_auto_post_lang_')) {
-    await showAutoPostLanguagePicker(callbackQuery.message.chat.id, true);
+    await showAutoPostLanguagePicker(callbackQuery.message.chat.id, true, callbackQuery);
     return;
   }
 
@@ -2038,7 +2071,7 @@ export default async function (callbackQuery, ctx) {
     const lastUnder = raw.lastIndexOf('_');
     const channelId = lastUnder !== -1 ? raw.substring(0, lastUnder) : raw;
     const intervalHours = lastUnder !== -1 ? parseFloat(raw.substring(lastUnder + 1)) : 2;
-    await showAutoPostCategoryPicker(callbackQuery.message.chat.id, channelId, intervalHours, false);
+    await showAutoPostCategoryPicker(callbackQuery.message.chat.id, channelId, intervalHours, false, callbackQuery);
     return;
   }
 
@@ -2048,7 +2081,7 @@ export default async function (callbackQuery, ctx) {
     const lastUnder = raw.lastIndexOf('_');
     const channelId = lastUnder !== -1 ? raw.substring(0, lastUnder) : raw;
     const intervalHours = lastUnder !== -1 ? parseFloat(raw.substring(lastUnder + 1)) : 2;
-    await showAutoPostCategoryPicker(callbackQuery.message.chat.id, channelId, intervalHours, true);
+    await showAutoPostCategoryPicker(callbackQuery.message.chat.id, channelId, intervalHours, true, callbackQuery);
     return;
   }
 
@@ -2059,7 +2092,7 @@ export default async function (callbackQuery, ctx) {
     const lastUnder = raw.lastIndexOf('_');
     const channelId = lastUnder !== -1 ? raw.substring(0, lastUnder) : raw;
     const intervalHours = lastUnder !== -1 ? parseFloat(raw.substring(lastUnder + 1)) : 2;
-    await showAutoPostCategoryPicker(callbackQuery.message.chat.id, channelId, intervalHours, isUpdate);
+    await showAutoPostCategoryPicker(callbackQuery.message.chat.id, channelId, intervalHours, isUpdate, callbackQuery);
     return;
   }
 
@@ -2072,7 +2105,7 @@ export default async function (callbackQuery, ctx) {
     const catId = parts.pop();
     const intervalHours = parseFloat(parts.pop()) || 2;
     const channelId = parts.join('_');
-    await showAutoPostPlatformPicker(callbackQuery.message.chat.id, userId, channelId, intervalHours, catId, isUpdate);
+    await showAutoPostPlatformPicker(callbackQuery.message.chat.id, userId, channelId, intervalHours, catId, isUpdate, callbackQuery);
     return;
   }
 
@@ -2098,8 +2131,8 @@ export default async function (callbackQuery, ctx) {
 
     const intervalText = formatIntervalDisplay(intervalHours);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `🔁 <b>Setup Repetitive Auto Post Content</b>\n\nChannel: <code>${channelId}</code>\nInterval: <b>Every ${intervalText}</b>\n\nPlease send the exact message or announcement text you want the bot to post repetitively based on this interval.\n\n<i>You can include emojis, custom formatting, and links. Send 'cancel' to abort.</i>`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -2134,7 +2167,7 @@ export default async function (callbackQuery, ctx) {
       schedule = await createAutoPostSchedule(user.id, channelId, intervalHours, platformId, null, 'news', null);
       await updateAutoPostSchedule(schedule.id, undefined, undefined, false);
     }
-    await showAutoPostLanguagePicker(callbackQuery.message.chat.id, false);
+    await showAutoPostLanguagePicker(callbackQuery.message.chat.id, false, callbackQuery);
     return;
   }
 
@@ -2158,7 +2191,7 @@ export default async function (callbackQuery, ctx) {
     if (schedule) {
       await updateAutoPostSchedule(schedule.id, channelId, intervalHours, undefined, platformId, undefined, 'news');
     }
-    await showAutoPostLanguagePicker(callbackQuery.message.chat.id, true);
+    await showAutoPostLanguagePicker(callbackQuery.message.chat.id, true, callbackQuery);
     return;
   }
 
@@ -2195,8 +2228,8 @@ export default async function (callbackQuery, ctx) {
     else if (targetLang === 'om') langName = 'Afaan Oromo';
     else if (targetLang === 'en') langName = 'English (Original)';
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `✅ <b>Auto post enabled!</b>\n\nChannel: <code>${channelId}</code>\nPlatform Source: <b>${platformName}</b>\nLanguage: <b>${langName}</b>\nInterval: Every ${intervalText}\n\nThe bot will automatically generate, translate, and post content based on your schedule.`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -2238,8 +2271,8 @@ export default async function (callbackQuery, ctx) {
       else if (targetLang === 'om') langName = 'Afaan Oromo';
       else if (targetLang === 'en') langName = 'English (Original)';
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ <b>Auto post schedule updated!</b>\n\nChannel: <code>${channelId}</code>\nPlatform Source: <b>${platformName}</b>\nLanguage: <b>${langName}</b>\nInterval: Every ${intervalText}`,
         parse_mode: 'HTML',
         reply_markup: {
@@ -2271,7 +2304,7 @@ export default async function (callbackQuery, ctx) {
         else selected.push(platformId);
         await updateAutoPostSchedule(schedule.id, undefined, undefined, undefined, serializeAutoPostPlatforms(selected), undefined, 'news');
         const refreshed = await getAutoPostScheduleById(sid);
-        await showSchedulePlatformPicker(callbackQuery.message.chat.id, userId, refreshed, catId);
+        await showSchedulePlatformPicker(callbackQuery.message.chat.id, userId, refreshed, catId, callbackQuery);
       }
       return;
     }
@@ -2288,7 +2321,7 @@ export default async function (callbackQuery, ctx) {
       if (idx >= 0) selected.splice(idx, 1);
       else selected.push(platformId);
       await updateAutoPostSchedule(schedule.id, undefined, undefined, undefined, serializeAutoPostPlatforms(selected), undefined, 'news');
-      await showAutoPostPlatformPicker(callbackQuery.message.chat.id, userId, schedule.channel_id, schedule.interval_hours, catId, !!schedule.target_lang);
+      await showAutoPostPlatformPicker(callbackQuery.message.chat.id, userId, schedule.channel_id, schedule.interval_hours, catId, !!schedule.target_lang, callbackQuery);
     }
     return;
   }
@@ -2316,9 +2349,9 @@ export default async function (callbackQuery, ctx) {
         return;
       }
       if (scoped) {
-        await showScheduleLanguagePicker(callbackQuery.message.chat.id, schedule);
+        await showScheduleLanguagePicker(callbackQuery.message.chat.id, schedule, callbackQuery);
       } else {
-        await showAutoPostLanguagePicker(callbackQuery.message.chat.id, !!schedule.target_lang);
+        await showAutoPostLanguagePicker(callbackQuery.message.chat.id, !!schedule.target_lang, callbackQuery);
       }
     }
     return;
@@ -2375,8 +2408,8 @@ export default async function (callbackQuery, ctx) {
     else if (targetLang === 'om') langName = 'Afaan Oromo';
     else if (targetLang === 'en') langName = 'English (Original)';
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `✅ <b>Auto post ${completingSetup ? 'enabled' : 'updated'}!</b>\n\nChannel: <code>${schedule.channel_id}</code>\nPlatform Source: <b>${platformName}</b>\nLanguage: <b>${langName}</b>\nInterval: Every ${intervalText}\n\nThe bot will automatically generate, translate, and post content based on your schedule.`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -2395,8 +2428,8 @@ export default async function (callbackQuery, ctx) {
     if (schedule && !schedule.target_lang) {
       await deleteAutoPostSchedule(schedule.id);
     }
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Auto post setup cancelled.',
       reply_markup: {
         inline_keyboard: [
@@ -2411,7 +2444,7 @@ export default async function (callbackQuery, ctx) {
 
   // Add another auto post schedule -> channel picker
   if (data === 'ap_add') {
-    await showAutoPostAddChannelPicker(callbackQuery.message.chat.id, userId);
+    await showAutoPostAddChannelPicker(callbackQuery.message.chat.id, userId, callbackQuery);
     return;
   }
 
@@ -2436,7 +2469,7 @@ export default async function (callbackQuery, ctx) {
       const schedule = await createAutoPostSchedule(user.id, channelId, 2, null, null, 'news', null);
       await updateAutoPostSchedule(schedule.id, undefined, undefined, false);
     }
-    await showAutoPostAddChannelPicker(callbackQuery.message.chat.id, userId);
+    await showAutoPostAddChannelPicker(callbackQuery.message.chat.id, userId, callbackQuery);
     return;
   }
 
@@ -2452,7 +2485,7 @@ export default async function (callbackQuery, ctx) {
       });
       return;
     }
-    await showGroupAutoPostIntervalPicker(callbackQuery.message.chat.id, drafts.length);
+    await showGroupAutoPostIntervalPicker(callbackQuery.message.chat.id, drafts.length, callbackQuery);
     return;
   }
 
@@ -2465,7 +2498,7 @@ export default async function (callbackQuery, ctx) {
       for (const d of drafts) {
         await updateAutoPostSchedule(d.id, undefined, intervalHours, undefined);
       }
-      await showGroupCategoryPicker(callbackQuery.message.chat.id, drafts.length);
+      await showGroupCategoryPicker(callbackQuery.message.chat.id, drafts.length, callbackQuery);
     }
     return;
   }
@@ -2473,8 +2506,8 @@ export default async function (callbackQuery, ctx) {
   // Custom interval for the group -> prompt for time input
   if (data === 'ap_gci') {
     await setPendingChannelAdd(userId, 'waiting_groupautopost');
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `⏱️ <b>Custom Auto Post Interval</b>\n\nPlease reply with your desired posting interval — it will apply to all selected channels.\n\n<b>How to format your time:</b>\n• <b>Seconds (Testing):</b> <code>5s</code>, <code>10 seconds</code>\n• <b>Minutes:</b> <code>30m</code>, <code>90 minutes</code>\n• <b>Hours:</b> <code>1h</code>, <code>2hr</code>, <code>4 hours</code>, or <code>1.5h</code>\n• <b>Plain numbers:</b> treated as hours (e.g. <code>2</code> = 2 hours)\n\n<i>Type 'cancel' anytime to abort.</i>`,
       parse_mode: 'HTML',
       reply_markup: { inline_keyboard: [[{ text: 'Cancel', callback_data: 'auto_post' }]] }
@@ -2489,7 +2522,7 @@ export default async function (callbackQuery, ctx) {
     const drafts = (await getAutoPostSchedules(user.id, 'news')).filter(s => !s.target_lang);
     if (drafts.length === 0) return;
     const selectedIds = parseAutoPostPlatforms(drafts[0].source_platform);
-    await showGroupPlatformPicker(callbackQuery.message.chat.id, userId, catId, selectedIds);
+    await showGroupPlatformPicker(callbackQuery.message.chat.id, userId, catId, selectedIds, callbackQuery);
     return;
   }
 
@@ -2511,7 +2544,7 @@ export default async function (callbackQuery, ctx) {
     }
     const refreshed = (await getAutoPostSchedules(user.id, 'news')).filter(s => !s.target_lang);
     const selectedIds = refreshed.length > 0 ? parseAutoPostPlatforms(refreshed[0].source_platform) : [];
-    await showGroupPlatformPicker(callbackQuery.message.chat.id, userId, catId, selectedIds);
+    await showGroupPlatformPicker(callbackQuery.message.chat.id, userId, catId, selectedIds, callbackQuery);
     return;
   }
 
@@ -2529,7 +2562,7 @@ export default async function (callbackQuery, ctx) {
       });
       return;
     }
-    await showGroupLanguagePicker(callbackQuery.message.chat.id, drafts.length);
+    await showGroupLanguagePicker(callbackQuery.message.chat.id, drafts.length, callbackQuery);
     return;
   }
 
@@ -2553,8 +2586,8 @@ export default async function (callbackQuery, ctx) {
     else if (targetLang === 'om') langName = 'Afaan Oromo';
     else if (targetLang === 'en') langName = 'English (Original)';
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `✅ <b>Auto post enabled on ${drafts.length} channel${drafts.length === 1 ? '' : 's'}!</b>\n\n${channelNames.map(c => `📢 <code>${c}</code>`).join('\n')}\n\nLanguage: <b>${langName}</b>\n\nEach channel now has its own auto post schedule running on the selected interval.`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -2570,7 +2603,7 @@ export default async function (callbackQuery, ctx) {
   if (data === 'ap_gcatback') {
     const user = await getUserByTelegramId(userId);
     const drafts = (await getAutoPostSchedules(user.id, 'news')).filter(s => !s.target_lang);
-    await showGroupCategoryPicker(callbackQuery.message.chat.id, drafts.length);
+    await showGroupCategoryPicker(callbackQuery.message.chat.id, drafts.length, callbackQuery);
     return;
   }
 
@@ -2581,8 +2614,8 @@ export default async function (callbackQuery, ctx) {
     for (const d of drafts) {
       await deleteAutoPostSchedule(d.id);
     }
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Auto post setup cancelled.',
       reply_markup: { inline_keyboard: [[{ text: 'Back to Auto Post', callback_data: 'auto_post' }]] }
     });
@@ -2598,7 +2631,7 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news') {
-      await showSchedulePlatformPicker(callbackQuery.message.chat.id, userId, schedule, catId);
+      await showSchedulePlatformPicker(callbackQuery.message.chat.id, userId, schedule, catId, callbackQuery);
     }
     return;
   }
@@ -2609,7 +2642,7 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id) {
-      await showScheduleCategoryPicker(callbackQuery.message.chat.id, schedule);
+      await showScheduleCategoryPicker(callbackQuery.message.chat.id, schedule, callbackQuery);
     }
     return;
   }
@@ -2622,8 +2655,8 @@ export default async function (callbackQuery, ctx) {
     if (schedule && schedule.user_id === user.id && !schedule.target_lang) {
       await deleteAutoPostSchedule(schedule.id);
     }
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Auto post setup cancelled.',
       reply_markup: { inline_keyboard: [[{ text: 'Back to Auto Post', callback_data: 'auto_post' }]] }
     });
@@ -2653,8 +2686,8 @@ export default async function (callbackQuery, ctx) {
       else if (schedule.target_lang === 'om') langName = 'Afaan Oromo';
       else if (schedule.target_lang === 'en') langName = 'English (Original)';
       const statusText = !schedule.target_lang ? 'Setup incomplete' : (schedule.is_active === 1 ? 'Active' : 'Paused');
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `📰 <b>Auto Post Schedule #${schedule.id}</b>\n\n<b>Status:</b> ${statusText}\n<b>Channel:</b> <code>${schedule.channel_id}</code>\n<b>Source:</b> <b>${platformName}</b>\n<b>Language:</b> <b>${langName}</b>\n<b>Interval:</b> Every ${formatIntervalDisplay(schedule.interval_hours)}`,
         parse_mode: 'HTML'
       });
@@ -2669,8 +2702,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news') {
       const updated = await toggleAutoPostSchedule(schedule.id);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Auto post schedule #${schedule.id} ${updated.is_active === 1 ? 'resumed' : 'paused'}.`,
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'auto_post' }]] }
       });
@@ -2685,8 +2718,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news') {
       await deleteAutoPostSchedule(schedule.id);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Auto post schedule #${schedule.id} deleted.`,
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'auto_post' }]] }
       });
@@ -2700,7 +2733,7 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news') {
-      await showScheduleIntervalPicker(callbackQuery.message.chat.id, schedule);
+      await showScheduleIntervalPicker(callbackQuery.message.chat.id, schedule, callbackQuery);
     }
     return;
   }
@@ -2716,8 +2749,8 @@ export default async function (callbackQuery, ctx) {
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news' && intervalHours > 0) {
       await updateAutoPostSchedule(schedule.id, undefined, intervalHours, undefined);
       const intervalText = formatIntervalDisplay(intervalHours);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ <b>Auto post schedule #${schedule.id} interval updated!</b>\n\nNew interval: Every ${intervalText}`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'auto_post' }]] }
@@ -2733,8 +2766,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news') {
       await setPendingChannelAdd(userId, `waiting_apivl_${sid}`);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `⏱️ <b>Custom Auto Post Interval</b>\n\nChannel: <code>${schedule.channel_id}</code>\n\nPlease reply with your desired posting interval.\n\n<b>How to format your time:</b>\n• <b>Seconds (Testing):</b> <code>5s</code>, <code>10 seconds</code>\n• <b>Minutes:</b> <code>30m</code>, <code>90 minutes</code>\n• <b>Hours:</b> <code>1h</code>, <code>2hr</code>, <code>4 hours</code>, or <code>1.5h</code>\n• <b>Plain numbers:</b> treated as hours (e.g. <code>2</code> = 2 hours)\n\n<i>Type 'cancel' anytime to abort.</i>`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [[{ text: 'Cancel', callback_data: 'auto_post' }]] }
@@ -2755,8 +2788,8 @@ export default async function (callbackQuery, ctx) {
         callback_data: `ap_cset_${sid}_${c.channel_id}`
       }]);
       keyboard.push([{ text: '« Back', callback_data: 'auto_post' }]);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `📢 <b>Change Channel — Schedule #${sid}</b>\n\nSelect the channel this auto post should publish to:`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: keyboard }
@@ -2775,8 +2808,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news' && channelId) {
       await updateAutoPostSchedule(schedule.id, channelId, undefined, undefined);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ Schedule #${schedule.id} channel updated to <code>${channelId}</code>.`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'auto_post' }]] }
@@ -2791,7 +2824,7 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news') {
-      await showScheduleCategoryPicker(callbackQuery.message.chat.id, schedule);
+      await showScheduleCategoryPicker(callbackQuery.message.chat.id, schedule, callbackQuery);
     }
     return;
   }
@@ -2802,7 +2835,7 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const schedule = await getAutoPostScheduleById(sid);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'news') {
-      await showScheduleLanguagePicker(callbackQuery.message.chat.id, schedule);
+      await showScheduleLanguagePicker(callbackQuery.message.chat.id, schedule, callbackQuery);
     }
     return;
   }
@@ -2814,8 +2847,8 @@ export default async function (callbackQuery, ctx) {
     if (schedule) {
       const updated = await toggleAutoPostSchedule(schedule.id);
       const statusText = updated.is_active === 1 ? 'Active' : 'Paused';
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Auto post ${statusText}.`,
         reply_markup: {
           inline_keyboard: [
@@ -2835,7 +2868,7 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostSchedule(user.id, 'news');
 
     if (schedule) {
-      await showAutoPostIntervalPicker(callbackQuery.message.chat.id, schedule.channel_id, true);
+      await showAutoPostIntervalPicker(callbackQuery.message.chat.id, schedule.channel_id, true, callbackQuery);
     }
     return;
   }
@@ -2846,8 +2879,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostSchedule(user.id, 'news');
     if (schedule) {
       await deleteAutoPostSchedule(schedule.id);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Auto post schedule deleted.`,
         reply_markup: {
           inline_keyboard: [
@@ -2869,8 +2902,8 @@ export default async function (callbackQuery, ctx) {
 
     if (repSchedules.length === 0) {
       if (userChannels.length === 0) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `🔁 <b>Repetitive Task</b>\n\nYou need to add a channel first before setting up a repetitive task.`,
           parse_mode: 'HTML',
           reply_markup: {
@@ -2881,7 +2914,7 @@ export default async function (callbackQuery, ctx) {
           }
         });
       } else {
-        await showRepChannelPicker(callbackQuery.message.chat.id, userId);
+        await showRepChannelPicker(callbackQuery.message.chat.id, userId, callbackQuery);
       }
     } else {
       const keyboard = [
@@ -2907,8 +2940,8 @@ export default async function (callbackQuery, ctx) {
       }
       keyboard.push([{ text: '« Back to Settings', callback_data: 'settings' }]);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `🔁 <b>Repetitive Tasks</b>\n\nYou have <b>${repSchedules.length}</b> repetitive task${repSchedules.length === 1 ? '' : 's'}. Tap a task to view its message, or add another task for a different channel/content.`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: keyboard }
@@ -2919,7 +2952,7 @@ export default async function (callbackQuery, ctx) {
 
   // Add another repetitive task -> channel picker
   if (data === 'rep_add') {
-    await showRepChannelPicker(callbackQuery.message.chat.id, userId);
+    await showRepChannelPicker(callbackQuery.message.chat.id, userId, callbackQuery);
     return;
   }
 
@@ -2929,8 +2962,8 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const schedule = await getAutoPostScheduleById(scheduleId);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'repetitive') {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `🔁 <b>Repetitive Task #${schedule.id}</b>\n\nChannel: <code>${schedule.channel_id}</code>\nInterval: Every ${formatIntervalDisplay(schedule.interval_hours)}\nStatus: ${schedule.is_active === 1 ? 'Active' : 'Paused'}\n\n<b>Content:</b>\n${schedule.repetitive_content || '(empty)'}`
       });
     }
@@ -2944,8 +2977,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(scheduleId);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'repetitive') {
       const updated = await toggleAutoPostSchedule(schedule.id);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Repetitive task #${schedule.id} ${updated.is_active === 1 ? 'resumed' : 'paused'}.`,
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'repetitive_task' }]] }
       });
@@ -2960,8 +2993,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(scheduleId);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'repetitive') {
       await deleteAutoPostSchedule(schedule.id);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Repetitive task #${schedule.id} deleted.`,
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'repetitive_task' }]] }
       });
@@ -2976,7 +3009,7 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(scheduleId);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'repetitive') {
       // 'task<id>' in the channel slot lets rep_up_ivl_ target this schedule
-      await showRepetitiveIntervalPicker(callbackQuery.message.chat.id, `task${schedule.id}`, true);
+      await showRepetitiveIntervalPicker(callbackQuery.message.chat.id, `task${schedule.id}`, true, callbackQuery);
     }
     return;
   }
@@ -2988,8 +3021,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(scheduleId);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'repetitive') {
       await setPendingChannelAdd(userId, `waiting_rep_edit_${schedule.id}`);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✏️ <b>Edit Repetitive Task #${schedule.id} Content</b>\n\nChannel: <code>${schedule.channel_id}</code>\n\nSend the new message text to post repetitively. Send 'cancel' to abort.`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [[{ text: 'Cancel', callback_data: 'repetitive_task' }]] }
@@ -3010,8 +3043,8 @@ export default async function (callbackQuery, ctx) {
         callback_data: `rep_chset_${schedule.id}_${c.channel_id}`
       }]);
       keyboard.push([{ text: '« Back', callback_data: 'repetitive_task' }]);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `📢 <b>Change Channel — Task #${schedule.id}</b>\n\nSelect the channel this repetitive task should post to:`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: keyboard }
@@ -3030,8 +3063,8 @@ export default async function (callbackQuery, ctx) {
     const schedule = await getAutoPostScheduleById(scheduleId);
     if (schedule && schedule.user_id === user.id && schedule.post_mode === 'repetitive' && channelId) {
       await updateAutoPostSchedule(schedule.id, channelId, undefined, undefined);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ Task #${schedule.id} channel updated to <code>${channelId}</code>.`,
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'repetitive_task' }]] }
@@ -3054,8 +3087,8 @@ export default async function (callbackQuery, ctx) {
     keyboard.push([{ text: '➕ Add Channel', callback_data: 'add_channel' }]);
     keyboard.push([{ text: 'Back', callback_data: 'settings' }]);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `🔁 <b>Select Channel for Repetitive Task</b>\n\nChoose the channel where you want your repetitive announcement or message posted periodically:`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -3068,7 +3101,7 @@ export default async function (callbackQuery, ctx) {
   // Selected channel for new repetitive task setup -> show intervals
   if (data.startsWith('rep_pick_chn_')) {
     const channelId = data.replace('rep_pick_chn_', '');
-    await showRepetitiveIntervalPicker(callbackQuery.message.chat.id, channelId, false);
+    await showRepetitiveIntervalPicker(callbackQuery.message.chat.id, channelId, false, callbackQuery);
     return;
   }
 
@@ -3089,8 +3122,8 @@ export default async function (callbackQuery, ctx) {
     keyboard.push([{ text: '➕ Add Channel', callback_data: 'add_channel' }]);
     keyboard.push([{ text: '« Back', callback_data: 'repetitive_task' }]);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `📢 <b>Change Repetitive Task Channel</b>\n\nSelect which channel this repetitive task should post to:`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -3107,8 +3140,8 @@ export default async function (callbackQuery, ctx) {
     const repSchedule = await getRepetitiveTaskSchedule(user.id);
     if (repSchedule) {
       await updateAutoPostSchedule(repSchedule.id, channelId, undefined, true);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ Channel updated to <code>${channelId}</code>!`,
         parse_mode: 'HTML',
         reply_markup: {
@@ -3139,8 +3172,8 @@ export default async function (callbackQuery, ctx) {
       if (sched && sched.user_id === user.id && sched.post_mode === 'repetitive') {
         await updateAutoPostSchedule(sched.id, undefined, intervalHours, true);
         const intervalText = formatIntervalDisplay(intervalHours);
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `✅ <b>Repetitive task #${sched.id} interval updated!</b>\n\nNew interval: Every ${intervalText}`,
           parse_mode: 'HTML',
           reply_markup: {
@@ -3159,8 +3192,8 @@ export default async function (callbackQuery, ctx) {
     if (isUpdate && existingRepSchedule && existingRepSchedule.repetitive_content) {
       await updateAutoPostSchedule(existingRepSchedule.id, channelId, intervalHours, true);
       const intervalText = formatIntervalDisplay(intervalHours);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ <b>Repetitive task interval updated!</b>\n\nNew interval: Every ${intervalText}`,
         parse_mode: 'HTML',
         reply_markup: {
@@ -3179,8 +3212,8 @@ export default async function (callbackQuery, ctx) {
     await setPendingChannelAdd(userId, stateKey);
 
     const intervalText = formatIntervalDisplay(intervalHours);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `🔁 <b>Setup Repetitive Task Content</b>\n\nChannel: <code>${channelId}</code>\nInterval: <b>Every ${intervalText}</b>\n\nPlease send the exact message or announcement text you want the bot to post repetitively based on this interval.\n\n<i>You can include emojis, custom formatting, and links. Send 'cancel' to abort.</i>`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -3207,8 +3240,8 @@ export default async function (callbackQuery, ctx) {
       `• <b>Plain numbers:</b> treated as hours (e.g. <code>2</code> = 2 hours)\n\n` +
       `<i>Type 'cancel' anytime to abort.</i>`;
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: guideText,
       parse_mode: 'HTML',
       reply_markup: {
@@ -3235,8 +3268,8 @@ export default async function (callbackQuery, ctx) {
       `• <b>Plain numbers:</b> treated as hours (e.g. <code>2</code> = 2 hours)\n\n` +
       `<i>Type 'cancel' anytime to abort.</i>`;
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: guideText,
       parse_mode: 'HTML',
       reply_markup: {
@@ -3255,8 +3288,8 @@ export default async function (callbackQuery, ctx) {
     if (repSchedule) {
       const updated = await toggleAutoPostSchedule(repSchedule.id);
       const statusText = updated.is_active === 1 ? 'Active' : 'Paused';
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Repetitive task ${statusText}.`,
         reply_markup: {
           inline_keyboard: [
@@ -3273,7 +3306,7 @@ export default async function (callbackQuery, ctx) {
     const user = await getUserByTelegramId(userId);
     const repSchedule = await getRepetitiveTaskSchedule(user.id);
     if (repSchedule) {
-      await showRepetitiveIntervalPicker(callbackQuery.message.chat.id, repSchedule.channel_id, true);
+      await showRepetitiveIntervalPicker(callbackQuery.message.chat.id, repSchedule.channel_id, true, callbackQuery);
     }
     return;
   }
@@ -3284,8 +3317,8 @@ export default async function (callbackQuery, ctx) {
     const repSchedule = await getRepetitiveTaskSchedule(user.id);
     if (repSchedule) {
       await deleteAutoPostSchedule(repSchedule.id);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `Repetitive task deleted.`,
         reply_markup: {
           inline_keyboard: [
@@ -3322,8 +3355,8 @@ export default async function (callbackQuery, ctx) {
 
     const targetChannel = await getUserChannelById(channelTableId);
     if (!targetChannel) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: '❌ Channel not found.',
       });
       return;
@@ -3362,8 +3395,8 @@ export default async function (callbackQuery, ctx) {
   if (data === 'my_stats') {
     const user = await getUserByTelegramId(userId);
     if (!user) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' User not found.',
       });
       return;
@@ -3377,8 +3410,8 @@ export default async function (callbackQuery, ctx) {
     });
     const categoriesText = categoryNames.length > 0 ? categoryNames.join(', ') : 'None';
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Your Stats\n\n Total Posts: ${user.posts_count || 0}\nYour Categories: ${categoriesText}\n Channel: ${user.channel_name || user.channel_id || 'Not set'}\n👤 Display Name: ${user.display_name || 'Not set'}`,
       reply_markup: {
         inline_keyboard: [
@@ -3435,8 +3468,8 @@ export default async function (callbackQuery, ctx) {
       { text: '« Back', callback_data: 'back' }
     ]);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: rankText,
       parse_mode: 'HTML',
       reply_markup: {
@@ -3454,8 +3487,8 @@ export default async function (callbackQuery, ctx) {
     try {
       const pendingEdit = await getPendingEdit(callbackQuery.from.id);
       if (!pendingEdit || pendingEdit.text === '__waiting__') {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: '⚠️ No content found. Please try again.',
         });
         return;
@@ -3465,8 +3498,8 @@ export default async function (callbackQuery, ctx) {
       const targetChannel = await getUserChannelById(channelTableId);
 
       if (!targetChannel) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: '❌ Channel not found.',
         });
         return;
@@ -3506,21 +3539,21 @@ export default async function (callbackQuery, ctx) {
 
       await deletePendingEdit(callbackQuery.from.id);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ Content posted successfully to <b>${targetChannel.channel_name || targetChannel.channel_id}</b>!`,
         parse_mode: 'HTML',
       });
     } catch (error) {
       console.error('Error posting to selected channel:', error);
       if (error instanceof BotApiError) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `❌ Failed to post: ${error.description}. Make sure the bot is an admin in your channel with "Post Messages" permission.`,
         });
       } else {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `❌ Failed to post: ${error.message}`,
         });
       }
@@ -3533,8 +3566,8 @@ export default async function (callbackQuery, ctx) {
     try {
       const pendingEdit = await getPendingEdit(callbackQuery.from.id);
       if (!pendingEdit || pendingEdit.text === '__waiting__') {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: '⚠️ No content found. Please try again.',
         });
         return;
@@ -3546,8 +3579,8 @@ export default async function (callbackQuery, ctx) {
       const userChannels = await getUserChannels(user.id);
 
       if (!userChannels || userChannels.length === 0) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: '❌ No channels found.',
         });
         return;
@@ -3596,20 +3629,20 @@ export default async function (callbackQuery, ctx) {
       await deletePendingEdit(callbackQuery.from.id);
 
       if (failCount === 0) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `✅ Posted to all ${successCount} channel(s)!`,
         });
       } else {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `⚠️ Posted to ${successCount} channel(s), failed on ${failCount} channel(s).`,
         });
       }
     } catch (error) {
       console.error('Error posting to all channels:', error);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `❌ Failed to post: ${error.message}`,
       });
     }
@@ -3626,8 +3659,8 @@ export default async function (callbackQuery, ctx) {
       console.log('Pending edit:', pendingEdit);
 
       if (!pendingEdit || pendingEdit.text === '__waiting__') {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ' No edited text found. Please try editing again.',
         });
         return;
@@ -3637,8 +3670,8 @@ export default async function (callbackQuery, ctx) {
       console.log('User:', user);
 
       if (!user || !user.channel_id) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ' Channel not found. Please complete onboarding first.',
         });
         return;
@@ -3676,21 +3709,21 @@ export default async function (callbackQuery, ctx) {
 
       await deletePendingEdit(callbackQuery.from.id);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Edited news posted to your channel!',
       });
     } catch (error) {
       console.error('Error posting edited news to user channel:', error);
       if (error instanceof BotApiError) {
         console.error('Bot API Error code:', error.code, 'description:', error.description);
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` Failed to post: ${error.description}. Make sure the bot is an admin in your channel with "Post Messages" permission.`,
         });
       } else {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` Failed to post: ${error.message}`,
         });
       }
@@ -3703,8 +3736,8 @@ export default async function (callbackQuery, ctx) {
     try {
       const pendingEdit = await getPendingEdit(callbackQuery.from.id);
       if (!pendingEdit || pendingEdit.text === '__waiting__') {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ' No edited text found. Please try editing again.',
         });
         return;
@@ -3712,8 +3745,8 @@ export default async function (callbackQuery, ctx) {
 
       const user = await getUserByTelegramId(callbackQuery.from.id);
       if (!user || !user.test_channel_id) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: 'Test channel not found. Please configure your test channel in settings.',
         });
         return;
@@ -3751,21 +3784,21 @@ export default async function (callbackQuery, ctx) {
 
       await deletePendingEdit(callbackQuery.from.id);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Edited news posted to your test channel!',
       });
     } catch (error) {
       console.error('Error posting edited news to test channel:', error);
       if (error instanceof BotApiError) {
         console.error('Bot API Error code:', error.code, 'description:', error.description);
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` Failed to post: ${error.description}. Make sure the bot is an admin in your test channel with "Post Messages" permission.`,
         });
       } else {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` Failed to post: ${error.message}`,
         });
       }
@@ -3776,8 +3809,8 @@ export default async function (callbackQuery, ctx) {
   // Handle cancel edit (public)
   if (data === 'cancel_edit') {
     await deletePendingEdit(callbackQuery.from.id);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Edit cancelled.',
     });
     return;
@@ -3789,8 +3822,8 @@ export default async function (callbackQuery, ctx) {
     const isOwner = userId === OWNER_CHAT_ID;
 
     if (isOwner) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' TF Agent እንኳን ደህና መጡ!\n\nይህ Bot TF ቻናልዎን ያስተዳድራል።\nከታች ያሉትን አማራጮች ይጫኑ።',
         reply_markup: {
           inline_keyboard: [
@@ -3811,8 +3844,8 @@ export default async function (callbackQuery, ctx) {
       });
     } else {
       // Show user/guest mode choice for non-owner users
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Welcome to TF\n\nChoose how you want to use the bot:',
         reply_markup: {
           inline_keyboard: [
@@ -3863,8 +3896,8 @@ export default async function (callbackQuery, ctx) {
       { text: 'Back', callback_data: 'back' }
     ]);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: text,
       parse_mode: 'HTML',
       reply_markup: { inline_keyboard: keyboard }
@@ -3882,8 +3915,8 @@ export default async function (callbackQuery, ctx) {
     }
 
     if (!targetUser) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: '❌ User not found.',
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'owner_manage_users' }]] }
       });
@@ -3929,8 +3962,8 @@ export default async function (callbackQuery, ctx) {
       ]
     ];
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: text,
       parse_mode: 'HTML',
       reply_markup: { inline_keyboard: keyboard }
@@ -3970,8 +4003,8 @@ export default async function (callbackQuery, ctx) {
       ]
     ];
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: text.substring(0, 4000),
       parse_mode: 'HTML',
       reply_markup: {
@@ -3986,14 +4019,14 @@ export default async function (callbackQuery, ctx) {
     const targetUserId = parseInt(data.replace('admin_clear_data_', ''), 10);
     try {
       await clearUserData(targetUserId);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ Successfully cleared channels, custom sources, schedules, and structures for User #${targetUserId}. User reset to fresh onboarding.`,
         reply_markup: { inline_keyboard: [[{ text: 'Back to User', callback_data: `admin_user_${targetUserId}` }]] }
       });
     } catch (err) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `❌ Error clearing data: ${err.message}`,
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: `admin_user_${targetUserId}` }]] }
       });
@@ -4006,14 +4039,14 @@ export default async function (callbackQuery, ctx) {
     const targetUserId = parseInt(data.replace('admin_clear_posts_', ''), 10);
     try {
       await clearUserPosts(targetUserId);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `✅ Successfully cleared post records and reset posts count to 0 for User #${targetUserId}.`,
         reply_markup: { inline_keyboard: [[{ text: 'Back to User', callback_data: `admin_user_${targetUserId}` }]] }
       });
     } catch (err) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `❌ Error clearing posts: ${err.message}`,
         reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: `admin_user_${targetUserId}` }]] }
       });
@@ -4030,8 +4063,8 @@ export default async function (callbackQuery, ctx) {
     // Store pending delete confirmation in pendingChannelAdd
     await setPendingChannelAdd(userId, `waiting_confirm_delete_user_${targetUserId}`, userLabel);
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `⚠️ <b>Confirm Deletion of ${userLabel}</b>\n\nThis will permanently delete this user and ALL their channels, schedules, structures, and posts history.\n\nTo confirm, please reply with the word <b>Delete</b>:`,
       parse_mode: 'HTML',
       reply_markup: {
@@ -4046,16 +4079,16 @@ export default async function (callbackQuery, ctx) {
   // Handle new_idea button (owner only)
   if (data === 'new_idea') {
     try {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Generating idea...',
       });
 
       const user = await getUserByTelegramId(userId);
       const idea = await generateIdea(user.telegram_id);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: idea.content,
         reply_markup: {
           inline_keyboard: [
@@ -4072,8 +4105,8 @@ export default async function (callbackQuery, ctx) {
 
     } catch (error) {
       console.error('Error in new_idea callback:', error);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Failed to generate idea. Please try again.',
         reply_markup: {
           inline_keyboard: [
@@ -4096,8 +4129,8 @@ export default async function (callbackQuery, ctx) {
     const platform = getPlatformById(platformId);
 
     if (!platform) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Platform not found.',
       });
       return;
@@ -4109,8 +4142,8 @@ export default async function (callbackQuery, ctx) {
       const articles = await fetchRSSFeed(platform.url, platform.name);
 
       if (currentIndex >= articles.length) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ' Article no longer available.',
         });
         return;
@@ -4155,15 +4188,15 @@ export default async function (callbackQuery, ctx) {
       }
       
       // Confirm to the owner
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Posted toTrueFeed!',
       });
       
     } catch (error) {
       console.error('Error posting article toTrueFeed:', error);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ` Failed to post article: ${error.message}`,
       });
     }
@@ -4181,8 +4214,8 @@ export default async function (callbackQuery, ctx) {
     const platform = getPlatformById(platformId);
 
     if (!platform) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Platform not found.',
       });
       return;
@@ -4194,8 +4227,8 @@ export default async function (callbackQuery, ctx) {
       const articles = await fetchRSSFeed(platform.url, platform.name);
 
       if (currentIndex >= articles.length) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ' Article no longer available.',
         });
         return;
@@ -4239,15 +4272,15 @@ export default async function (callbackQuery, ctx) {
       }
 
       // Confirm to the owner
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Posted toTest channel!',
       });
 
     } catch (error) {
       console.error('Error posting article to test channel:', error);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ` Failed to post article: ${error.message}`,
       });
     }
@@ -4261,8 +4294,8 @@ export default async function (callbackQuery, ctx) {
     try {
       const pendingEdit = await getPendingEdit(callbackQuery.from.id);
       if (!pendingEdit || pendingEdit.text === '__waiting__') {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ' No edited text found. Please try editing again.',
         });
         return;
@@ -4304,21 +4337,21 @@ export default async function (callbackQuery, ctx) {
 
       await deletePendingEdit(callbackQuery.from.id);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Edited news posted toTrueFeed!',
       });
     } catch (error) {
       console.error('Error posting edited news toTrueFeed:', error);
       if (error instanceof BotApiError) {
         console.error('Bot API Error code:', error.code, 'description:', error.description);
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` Failed to post: ${error.description}`,
         });
       } else {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` Failed to post: ${error.message}`,
         });
       }
@@ -4330,8 +4363,8 @@ export default async function (callbackQuery, ctx) {
     try {
       const pendingEdit = await getPendingEdit(callbackQuery.from.id);
       if (!pendingEdit || pendingEdit.text === '__waiting__') {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ' No edited text found. Please try editing again.',
         });
         return;
@@ -4373,21 +4406,21 @@ export default async function (callbackQuery, ctx) {
 
       await deletePendingEdit(callbackQuery.from.id);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Edited news posted toTest channel!',
       });
     } catch (error) {
       console.error('Error posting edited news toTest channel:', error);
       if (error instanceof BotApiError) {
         console.error('Bot API Error code:', error.code, 'description:', error.description);
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` Failed to post: ${error.description}`,
         });
       } else {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ` Failed to post: ${error.message}`,
         });
       }
@@ -4399,16 +4432,16 @@ export default async function (callbackQuery, ctx) {
     const ideaId = parseInt(data.replace('approve_', ''));
     
     try {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Approving and posting idea...',
       });
       
       const idea = await getIdeaById(ideaId);
       
       if (!idea) {
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: ' Idea not found.',
         });
         return;
@@ -4422,15 +4455,15 @@ export default async function (callbackQuery, ctx) {
       
       await markPosted(ideaId);
       
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Idea approved and posted to channel!',
       });
       
     } catch (error) {
       console.error('Error approving idea:', error);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ` Failed to approve idea: ${error.message}`,
       });
     }
@@ -4444,16 +4477,16 @@ export default async function (callbackQuery, ctx) {
       await markRejected(ideaId);
 
       // Generate new idea
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Generating idea...',
       });
 
       const user = await getUserByTelegramId(userId);
       const idea = await generateIdea(user.telegram_id);
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: idea.content,
         reply_markup: {
           inline_keyboard: [
@@ -4470,8 +4503,8 @@ export default async function (callbackQuery, ctx) {
 
     } catch (error) {
       console.error('Error rejecting idea:', error);
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Failed to reject idea.',
       });
     }
@@ -4489,8 +4522,8 @@ async function handleCheckJoin(callbackQuery, userId) {
     });
 
     if (chatMember.status === 'left' || chatMember.status === 'kicked') {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' You haven\'t joined the TF channel yet. Please join first:',
         reply_markup: {
           inline_keyboard: [
@@ -4508,8 +4541,8 @@ async function handleCheckJoin(callbackQuery, userId) {
 
     // User is a member, proceed to next step
     await updateUserOnboardingStep(userId, 'provide_channel_id');
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: '🎉 <b>You\'ve joined the channel!</b>\n\n📝 <b>Step 1: Connect Your Channel or Group</b>\n\nTap the <b>"📢 Choose Channel"</b> button below to select from your channels, or send your channel username (e.g. <code>@yourchannel</code>), link, or forward a post.',
       parse_mode: 'HTML',
       reply_markup: {
@@ -4543,8 +4576,8 @@ async function handleCheckJoin(callbackQuery, userId) {
     });
   } catch (error) {
     console.error('Error checking channel membership:', error);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Failed to verify channel membership. Please try again.',
     });
   }
@@ -4552,7 +4585,7 @@ async function handleCheckJoin(callbackQuery, userId) {
 
 async function handleChangeChannel(callbackQuery, userId) {
   await updateUserOnboardingStep(userId, 'provide_channel_id');
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: '📝 <b>Select Your Channel or Group</b>\n\nTap <b>"📢 Choose My Channel"</b> below to pick from channels you own, or send your username/link/forwarded message.',
     parse_mode: 'HTML',
@@ -4626,8 +4659,8 @@ async function handleBotAdminAdded(callbackQuery, userId) {
         await addUserChannel(user.id, targetChannelId, targetChannelName, 0, 0);
         await clearPendingChannelAdd(userId);
 
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `✅ Channel "${targetChannelName}" has been added successfully!\n\nYou can now post content to this channel.`,
           reply_markup: {
             inline_keyboard: [
@@ -4651,8 +4684,8 @@ async function handleBotAdminAdded(callbackQuery, userId) {
         keyboardRows.push([{ text: 'Done', callback_data: 'bot_admin_added' }]);
         keyboardRows.push([{ text: 'Settings', callback_data: 'settings' }]);
 
-        await api.sendMessage({
-          chat_id: callbackQuery.message.chat.id,
+        await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
           text: `❌ The bot is not yet an administrator in <b>${targetChannelId}</b>.\n\nPlease ensure:\n1. You added ${botTag} as an administrator in your channel with <b>Post Messages</b> permission.\n2. Tap <b>"Done"</b> below to verify:`,
           parse_mode: 'HTML',
           reply_markup: {
@@ -4666,8 +4699,8 @@ async function handleBotAdminAdded(callbackQuery, userId) {
 
     if (!user || !user.channel_id) {
       console.log('No user or no channel_id');
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: '❌ Channel ID not found. Please provide your channel first.',
         reply_markup: {
           inline_keyboard: [
@@ -4707,8 +4740,8 @@ async function handleBotAdminAdded(callbackQuery, userId) {
         detailMsg = `\n\n⚠️ Telegram could not find channel "${channelId}".\n• If your channel is public, please make sure the username is correct (e.g., @mychannel).\n• If your channel is private, forward any post from your channel directly to this chat!`;
       }
 
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `❌ The bot is not yet an administrator in <b>${channelId}</b>.${detailMsg}\n\nPlease make sure:\n1. Add ${botTag} to your channel\n2. Promote the bot to <b>Administrator</b> with <b>Post Messages</b> permission\n\nOnce done, click <b>"Done"</b>:`,
         parse_mode: 'HTML',
         reply_markup: {
@@ -4735,18 +4768,18 @@ async function handleBotAdminAdded(callbackQuery, userId) {
     }
 
     await updateUserOnboardingStep(userId, 'select_categories');
-    await showCategorySelection(callbackQuery.message.chat.id);
+    await showCategorySelection(callbackQuery.message.chat.id, callbackQuery);
     console.log('=== handleBotAdminAdded END (onboarding success) ===');
   } catch (error) {
     console.error('ERROR in handleBotAdminAdded:', error);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `❌ An error occurred: ${error.message}`,
     });
   }
 }
 
-async function showCategorySelection(chatId) {
+async function showCategorySelection(chatId, callbackQuery = null) {
   const keyboard = [];
   for (let i = 0; i < NEWS_CATEGORIES.length; i += 3) {
     const row = [];
@@ -4766,7 +4799,7 @@ async function showCategorySelection(chatId) {
     { text: 'Complete Setup', callback_data: 'complete_setup' }
   ]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: '📂 Step 4: Select Content Categories\n\nChoose the types of content you want to generate:',
     reply_markup: {
@@ -4793,7 +4826,7 @@ async function handleSelectCategory(callbackQuery, userId, data) {
     await updateUserCategories(userId, categories);
   }
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: ` Added "${category}" to your categories!`,
   });
@@ -4820,7 +4853,7 @@ async function handleSelectCategory(callbackQuery, userId, data) {
     { text: ' Complete Setup', callback_data: 'complete_setup' }
   ]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: ' Step 5: Select Content Categories\n\nChoose the types of content you want to generate:',
     reply_markup: {
@@ -4831,7 +4864,7 @@ async function handleSelectCategory(callbackQuery, userId, data) {
 
 async function handleAddCustomSource(callbackQuery, userId) {
   await updateUserOnboardingStep(userId, 'add_custom_source_name');
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: 'Add Custom Source\n\nSend me the name of your custom source (e.g., "My Blog"):',
     reply_markup: {
@@ -4848,8 +4881,8 @@ async function handleCompleteSetup(callbackQuery, userId) {
   const user = await getUserByTelegramId(userId);
 
   if (!user.channel_id) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Please complete all setup steps first.',
     });
     return;
@@ -4857,7 +4890,7 @@ async function handleCompleteSetup(callbackQuery, userId) {
 
   await updateUserOnboardingStep(userId, 'completed');
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: ' Setup Complete!\n\nYou can now start generating content for your channel. Click the button below to begin:',
     reply_markup: {
@@ -4874,8 +4907,8 @@ async function handleGenerateContent(callbackQuery, userId) {
   const user = await getUserByTelegramId(userId);
 
   if (!user || !user.channel_id) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Please complete setup first.',
     });
     return;
@@ -4920,7 +4953,7 @@ async function handleGenerateContent(callbackQuery, userId) {
     { text: 'Main Menu', callback_data: 'back' }
   ]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: ' Select a category to generate content:',
     reply_markup: {
@@ -4930,7 +4963,7 @@ async function handleGenerateContent(callbackQuery, userId) {
 }
 
 async function handleGetRates(callbackQuery, userId) {
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: ' <b>ExchangeRates</b>\n\nSelect a rate to view:',
     parse_mode: 'HTML',
@@ -4949,7 +4982,7 @@ async function handleGetRates(callbackQuery, userId) {
 }
 
 async function handleGetCredits(callbackQuery, userId) {
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: '💰 <b>Free Credits & Resources</b>\n\nTop platforms for free AI credits, software credits, and startup resources:',
     parse_mode: 'HTML',
@@ -5023,8 +5056,8 @@ async function handleGetCredits(callbackQuery, userId) {
 async function handleDollarRate(callbackQuery, userId) {
   let loadingMsg = null;
   try {
-    loadingMsg = await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    loadingMsg = await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: '⏳ Fetching Ethiopian dollar rates...',
     });
 
@@ -5040,8 +5073,8 @@ async function handleDollarRate(callbackQuery, userId) {
       } catch (_) {}
     }
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: message,
       parse_mode: 'HTML',
       reply_markup: {
@@ -5065,8 +5098,8 @@ async function handleDollarRate(callbackQuery, userId) {
         });
       } catch (_) {}
     }
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: '❌ Failed to fetch dollar rates. Please try again later.',
       reply_markup: {
         inline_keyboard: [
@@ -5082,8 +5115,8 @@ async function handleDollarRate(callbackQuery, userId) {
 async function handleBTCRate(callbackQuery, userId) {
   let loadingMsg = null;
   try {
-    loadingMsg = await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    loadingMsg = await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: '⏳ Fetching Bitcoin price...',
     });
 
@@ -5099,8 +5132,8 @@ async function handleBTCRate(callbackQuery, userId) {
       } catch (_) {}
     }
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: message,
       parse_mode: 'HTML',
       reply_markup: {
@@ -5124,8 +5157,8 @@ async function handleBTCRate(callbackQuery, userId) {
         });
       } catch (_) {}
     }
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: '❌ Failed to fetch Bitcoin price. Please try again later.',
       reply_markup: {
         inline_keyboard: [
@@ -5155,8 +5188,8 @@ async function handlePostToUserChannel(callbackQuery, userId, data) {
   const userChannels = await getUserChannels(user.id);
 
   if (!user || userChannels.length === 0) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' No channels found. Please add a channel in settings first.',
       reply_markup: {
         inline_keyboard: [
@@ -5168,8 +5201,8 @@ async function handlePostToUserChannel(callbackQuery, userId, data) {
   }
 
   if (!platform) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Platform not found.',
     });
     return;
@@ -5208,7 +5241,7 @@ async function showChannelSelectionForPost(callbackQuery, userId, platformId, cu
     { text: 'Cancel', callback_data: `news_skip_${platformId}_${currentIndex}` }
   ]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: '📢 <b>Select Channel:</b>\n\nChoose which channel you want to post this article to:',
     parse_mode: 'HTML',
@@ -5223,8 +5256,8 @@ async function postArticleToChannel(callbackQuery, userId, platformId, currentIn
   const platform = getPlatformById(platformId);
 
   if (!platform) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Platform not found.',
     });
     return;
@@ -5234,8 +5267,8 @@ async function postArticleToChannel(callbackQuery, userId, platformId, currentIn
     const articles = await fetchRSSFeed(platform.url, platform.name);
 
     if (currentIndex >= articles.length) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Article no longer available.',
       });
       return;
@@ -5329,8 +5362,8 @@ async function postArticleToChannel(callbackQuery, userId, platformId, currentIn
     }
 
     // Confirm to the user
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Posted to your channel!',
     });
 
@@ -5339,8 +5372,8 @@ async function postArticleToChannel(callbackQuery, userId, platformId, currentIn
 
   } catch (error) {
     console.error('Error posting article to user channel:', error);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Failed to post article: ${error.message}`,
     });
   }
@@ -5355,16 +5388,16 @@ async function handlePostToUserTestChannel(callbackQuery, userId, data) {
   const platform = getPlatformById(platformId);
 
   if (!user || !user.test_channel_id) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Test channel not found. Please configure your test channel in settings.',
     });
     return;
   }
 
   if (!platform) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Platform not found.',
     });
     return;
@@ -5374,8 +5407,8 @@ async function handlePostToUserTestChannel(callbackQuery, userId, data) {
     const articles = await fetchRSSFeed(platform.url, platform.name);
 
     if (currentIndex >= articles.length) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Article no longer available.',
       });
       return;
@@ -5467,15 +5500,15 @@ async function handlePostToUserTestChannel(callbackQuery, userId, data) {
     }
 
     // Confirm to the user
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Posted to your test channel!',
     });
 
   } catch (error) {
     console.error('Error posting article to user test channel:', error);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Failed to post article: ${error.message}`,
     });
   }
@@ -5489,8 +5522,8 @@ async function handleManageChannels(callbackQuery, userId) {
   const channels = await getUserChannels(user.id);
 
   if (channels.length === 0) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Manage Channels\n\nYou have no channels yet. Add your first channel to get started!',
       reply_markup: {
         inline_keyboard: [
@@ -5522,7 +5555,7 @@ async function handleManageChannels(callbackQuery, userId) {
     { text: 'Back', callback_data: 'settings' }
   ]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: `Manage Channels\n\nYou have ${channels.length} channel(s):`,
     reply_markup: {
@@ -5533,7 +5566,7 @@ async function handleManageChannels(callbackQuery, userId) {
 
 async function handleAddChannelStart(callbackQuery, userId) {
   const user = await getUserByTelegramId(userId);
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: '📢 <b>Add New Channel or Group</b>\n\nTap <b>"📢 Choose Channel"</b> below to pick directly from your channels, or send your channel username (e.g., <code>@yourchannel</code>), link, or forward a message.',
     parse_mode: 'HTML',
@@ -5572,8 +5605,8 @@ async function handleAddChannelStart(callbackQuery, userId) {
 async function handleDeleteChannel(callbackQuery, userId, channelId) {
   const channel = await getUserChannelById(channelId);
   if (!channel) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Channel not found.',
       reply_markup: {
         inline_keyboard: [
@@ -5585,7 +5618,7 @@ async function handleDeleteChannel(callbackQuery, userId, channelId) {
   }
 
   await deleteUserChannel(channelId);
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: ` Channel "${channel.channel_name || channel.channel_id}" has been removed.`,
     reply_markup: {
@@ -5599,8 +5632,8 @@ async function handleDeleteChannel(callbackQuery, userId, channelId) {
 async function handleChannelInfo(callbackQuery, userId, channelId) {
   const channel = await getUserChannelById(channelId);
   if (!channel) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' Channel not found.',
       reply_markup: {
         inline_keyboard: [
@@ -5614,7 +5647,7 @@ async function handleChannelInfo(callbackQuery, userId, channelId) {
   const channelName = channel.channel_name || channel.channel_id;
   const typeLabel = channel.is_main ? 'Main Channel' : (channel.is_test ? 'Test Channel' : 'Additional Channel');
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: callbackQuery.message.chat.id,
     text: ` ${channelName}\n\nType: ${typeLabel}\nChannel ID: ${channel.channel_id}\nAdded: ${new Date(channel.created_at).toLocaleDateString()}`,
     reply_markup: {
@@ -5635,8 +5668,8 @@ async function postArticleToAllChannels(callbackQuery, userId, platformId, curre
   const platform = getPlatformById(platformId);
 
   if (!platform) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Platform not found.',
     });
     return;
@@ -5649,8 +5682,8 @@ async function postArticleToAllChannels(callbackQuery, userId, platformId, curre
   const userChannels = await getUserChannels(user.id);
 
   if (!user || userChannels.length === 0) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ' No channels found. Please add a channel in settings first.',
       reply_markup: {
         inline_keyboard: [
@@ -5665,8 +5698,8 @@ async function postArticleToAllChannels(callbackQuery, userId, platformId, curre
     const articles = await fetchRSSFeed(platform.url, platform.name);
 
     if (currentIndex >= articles.length) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ' Article no longer available.',
       });
       return;
@@ -5767,13 +5800,13 @@ async function postArticleToAllChannels(callbackQuery, userId, platformId, curre
 
     // Confirm to the user
     if (failCount === 0) {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: ` Posted to all ${successCount} channel(s)!`,
       });
     } else {
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: `⚠️ Posted to ${successCount} channel(s), failed on ${failCount} channel(s).`,
       });
     }
@@ -5783,8 +5816,8 @@ async function postArticleToAllChannels(callbackQuery, userId, platformId, curre
 
   } catch (error) {
     console.error('Error posting article to all channels:', error);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: ` Failed to post article: ${error.message}`,
     });
   }
@@ -5827,8 +5860,8 @@ async function handleTranslate(callbackQuery, userId, data) {
   }
 
   if (!platform) {
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: 'Platform not found.',
       reply_markup: {
         inline_keyboard: [
@@ -5843,8 +5876,8 @@ async function handleTranslate(callbackQuery, userId, data) {
 
   try {
     // Show loading message
-    const loadingMessage = await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    const loadingMessage = await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `🔄 Translating directly to ${langInfo.name} (exact content)...`,
     });
 
@@ -5857,8 +5890,8 @@ async function handleTranslate(callbackQuery, userId, data) {
         chat_id: callbackQuery.message.chat.id,
         message_id: loadingMessage.message_id,
       });
-      await api.sendMessage({
-        chat_id: callbackQuery.message.chat.id,
+      await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
         text: 'Article not found.',
         reply_markup: {
           inline_keyboard: [
@@ -6006,8 +6039,8 @@ async function handleTranslate(callbackQuery, userId, data) {
       }
     }
 
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: directFormattedText,
       parse_mode: 'HTML',
       reply_markup: {
@@ -6017,8 +6050,8 @@ async function handleTranslate(callbackQuery, userId, data) {
 
   } catch (error) {
     console.error('Error translating article:', error);
-    await api.sendMessage({
-      chat_id: callbackQuery.message.chat.id,
+    await editOrReply(callbackQuery, {
+    chat_id: callbackQuery.message.chat.id,
       text: `❌ Translation failed: ${error.message}`,
       reply_markup: {
         inline_keyboard: [

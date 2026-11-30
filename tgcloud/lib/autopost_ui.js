@@ -3,7 +3,36 @@ import { NEWS_CATEGORIES, NEWS_PLATFORMS } from './news.js';
 import { getCustomSources, getAutoPostSchedule, getAutoPostSchedules, getUserByTelegramId, getUserChannels, createAutoPostSchedule, updateAutoPostSchedule } from './database.js';
 import { parseAutoPostPlatforms } from './autopost_platforms.js';
 
-export async function showAutoPostIntervalPicker(chatId, channelId, isUpdate = false) {
+async function editOrReply(callbackQuery, options) {
+  if (callbackQuery && callbackQuery.message && callbackQuery.message.message_id) {
+    try {
+      return await api.editMessageText({
+        chat_id: callbackQuery.message.chat.id,
+        message_id: callbackQuery.message.message_id,
+        text: options.text,
+        parse_mode: options.parse_mode,
+        reply_markup: options.reply_markup,
+        disable_web_page_preview: options.disable_web_page_preview
+      });
+    } catch (e) {
+      const err = (e && (e.message || e.description)) || '';
+      if (!err.includes('message is not modified')) {
+        try {
+          await api.deleteMessage({
+            chat_id: callbackQuery.message.chat.id,
+            message_id: callbackQuery.message.message_id
+          });
+        } catch (_) {}
+        return await api.sendMessage(options);
+      }
+      return null;
+    }
+  }
+  return await api.sendMessage(options);
+}
+
+
+export async function showAutoPostIntervalPicker(chatId, channelId, isUpdate = false, callbackQuery = null) {
   const prefix = isUpdate ? 'update_auto_post' : 'setup_auto_post';
   const customPrefix = isUpdate ? 'custom_auto_post_update' : 'custom_auto_post_setup';
 
@@ -24,7 +53,7 @@ export async function showAutoPostIntervalPicker(chatId, channelId, isUpdate = f
     ]
   ];
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `⏱️ <b>Auto Post Interval</b>\n\nChannel: <code>${channelId}</code>\n\nChoose how often you want new content to be automatically posted:`,
     parse_mode: 'HTML',
@@ -34,7 +63,7 @@ export async function showAutoPostIntervalPicker(chatId, channelId, isUpdate = f
   });
 }
 
-export async function showAutoPostCategoryPicker(chatId, channelId, intervalHours, isUpdate = false) {
+export async function showAutoPostCategoryPicker(chatId, channelId, intervalHours, isUpdate = false, callbackQuery = null) {
   const userSchedule = await getAutoPostSchedule(chatId);
   const actionPrefix = isUpdate ? 'ap_up_cat' : 'ap_st_cat';
 
@@ -69,7 +98,7 @@ export async function showAutoPostCategoryPicker(chatId, channelId, intervalHour
     { text: 'Cancel', callback_data: 'auto_post' }
   ]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `📡 <b>Select Content Source Category:</b>\n\nChoose the category of platforms for your automated posts. You can pick multiple platforms across categories:`,
     parse_mode: 'HTML',
@@ -100,7 +129,7 @@ async function ensureAutoPostSchedule(userId, channelId, intervalHours) {
   return schedule;
 }
 
-export async function showAutoPostPlatformPicker(chatId, userId, channelId, intervalHours, catId, isUpdate = false) {
+export async function showAutoPostPlatformPicker(chatId, userId, channelId, intervalHours, catId, isUpdate = false, callbackQuery = null) {
   const schedule = await ensureAutoPostSchedule(userId, channelId, intervalHours);
   if (!schedule) return;
 
@@ -149,7 +178,7 @@ export async function showAutoPostPlatformPicker(chatId, userId, channelId, inte
   const catObj = NEWS_CATEGORIES.find(c => c.id === catId);
   const catName = catObj ? catObj.name : (catId === 'custom' ? 'My Sources' : 'All Platforms');
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `📰 <b>${catName}</b>\n\nTap platforms to select or deselect them. You can add platforms from multiple categories — selected: <b>${selected.size}</b>`,
     parse_mode: 'HTML',
@@ -159,7 +188,7 @@ export async function showAutoPostPlatformPicker(chatId, userId, channelId, inte
   });
 }
 
-export async function showAutoPostLanguagePicker(chatId, isUpdate = false) {
+export async function showAutoPostLanguagePicker(chatId, isUpdate = false, callbackQuery = null) {
   const schedule = await getAutoPostSchedule(chatId, 'news');
   const selectedCount = schedule ? parseAutoPostPlatforms(schedule.source_platform).length : 0;
 
@@ -177,7 +206,7 @@ export async function showAutoPostLanguagePicker(chatId, isUpdate = false) {
     ]
   ];
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `🌐 <b>Select Translation Language:</b>\n\nChoose the target language for auto-posted articles. Selected sources: <b>${selectedCount}</b>`,
     parse_mode: 'HTML',
@@ -191,7 +220,7 @@ export async function showAutoPostLanguagePicker(chatId, isUpdate = false) {
 // Each news auto-post schedule row stores its own channel/interval/platform
 // selection, so every picker below operates on a specific schedule id.
 
-export async function showAutoPostAddChannelPicker(chatId, userId) {
+export async function showAutoPostAddChannelPicker(chatId, userId, callbackQuery = null) {
   const user = await getUserByTelegramId(userId);
   const userChannels = user ? await getUserChannels(user.id) : [];
   const schedules = user ? await getAutoPostSchedules(user.id, 'news') : [];
@@ -206,7 +235,7 @@ export async function showAutoPostAddChannelPicker(chatId, userId) {
   keyboard.push([{ text: '➕ Add Channel', callback_data: 'add_channel' }]);
   keyboard.push([{ text: '« Back', callback_data: 'auto_post' }]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `📢 <b>Add Auto Post — Select Channels</b>\n\nTap channels to select or deselect them — you can auto post to multiple channels at once. Selected: <b>${drafts.size}</b>`,
     parse_mode: 'HTML',
@@ -214,7 +243,7 @@ export async function showAutoPostAddChannelPicker(chatId, userId) {
   });
 }
 
-export async function showGroupAutoPostIntervalPicker(chatId, count) {
+export async function showGroupAutoPostIntervalPicker(chatId, count, callbackQuery = null) {
   const keyboard = [
     [
       { text: '⏱️ 1 min', callback_data: 'ap_givl_0.01666667' },
@@ -232,7 +261,7 @@ export async function showGroupAutoPostIntervalPicker(chatId, count) {
     ]
   ];
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `⏱️ <b>Auto Post Interval</b>\n\nThis interval will apply to all <b>${count}</b> selected channel${count === 1 ? '' : 's'}.\n\nChoose how often new content should be automatically posted:`,
     parse_mode: 'HTML',
@@ -240,7 +269,7 @@ export async function showGroupAutoPostIntervalPicker(chatId, count) {
   });
 }
 
-export async function showGroupCategoryPicker(chatId, count) {
+export async function showGroupCategoryPicker(chatId, count, callbackQuery = null) {
   const keyboard = [];
   for (let i = 0; i < NEWS_CATEGORIES.length; i += 3) {
     const row = [];
@@ -255,7 +284,7 @@ export async function showGroupCategoryPicker(chatId, count) {
     { text: 'Cancel', callback_data: 'ap_gcancel' }
   ]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `📡 <b>Select Content Source Category:</b>\n\nApplies to all <b>${count}</b> selected channels. Choose a category, then pick one or more platforms — you can add platforms across categories:`,
     parse_mode: 'HTML',
@@ -263,7 +292,7 @@ export async function showGroupCategoryPicker(chatId, count) {
   });
 }
 
-export async function showGroupPlatformPicker(chatId, userId, catId, selectedIds) {
+export async function showGroupPlatformPicker(chatId, userId, catId, selectedIds, callbackQuery = null) {
   const selected = new Set(selectedIds || []);
   let platforms = [];
 
@@ -304,7 +333,7 @@ export async function showGroupPlatformPicker(chatId, userId, catId, selectedIds
   const catObj = NEWS_CATEGORIES.find(c => c.id === catId);
   const catName = catObj ? catObj.name : (catId === 'custom' ? 'My Sources' : 'All Platforms');
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `📰 <b>${catName}</b>\n\nTap platforms to select or deselect them — the same sources apply to every selected channel. Selected: <b>${selected.size}</b>`,
     parse_mode: 'HTML',
@@ -312,7 +341,7 @@ export async function showGroupPlatformPicker(chatId, userId, catId, selectedIds
   });
 }
 
-export async function showGroupLanguagePicker(chatId, count) {
+export async function showGroupLanguagePicker(chatId, count, callbackQuery = null) {
   const keyboard = [
     [
       { text: '🇪🇹 አማርኛ (Amharic)', callback_data: 'ap_glang_am' },
@@ -327,7 +356,7 @@ export async function showGroupLanguagePicker(chatId, count) {
     ]
   ];
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `🌐 <b>Select Translation Language:</b>\n\nApplies to all <b>${count}</b> selected channels.`,
     parse_mode: 'HTML',
@@ -335,7 +364,7 @@ export async function showGroupLanguagePicker(chatId, count) {
   });
 }
 
-export async function showScheduleCategoryPicker(chatId, schedule) {
+export async function showScheduleCategoryPicker(chatId, schedule, callbackQuery = null) {
   const customSources = await getCustomSources(schedule.user_id);
   const sid = schedule.id;
 
@@ -353,7 +382,7 @@ export async function showScheduleCategoryPicker(chatId, schedule) {
   keyboard.push([{ text: '🌐 All News Platforms', callback_data: `ap_cat_${sid}:all` }]);
   keyboard.push([{ text: '« Back to Auto Post', callback_data: 'auto_post' }]);
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `📡 <b>Select Content Source Category:</b>\n\nChannel: <code>${schedule.channel_id}</code>\nChoose a category, then pick one or more platforms. You can add platforms across categories:`,
     parse_mode: 'HTML',
@@ -361,7 +390,7 @@ export async function showScheduleCategoryPicker(chatId, schedule) {
   });
 }
 
-export async function showSchedulePlatformPicker(chatId, userId, schedule, catId) {
+export async function showSchedulePlatformPicker(chatId, userId, schedule, catId, callbackQuery = null) {
   const sid = schedule.id;
   const selected = new Set(parseAutoPostPlatforms(schedule.source_platform));
   let platforms = [];
@@ -402,7 +431,7 @@ export async function showSchedulePlatformPicker(chatId, userId, schedule, catId
   const catObj = NEWS_CATEGORIES.find(c => c.id === catId);
   const catName = catObj ? catObj.name : (catId === 'custom' ? 'My Sources' : 'All Platforms');
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `📰 <b>${catName}</b>\n\nChannel: <code>${schedule.channel_id}</code>\nTap platforms to select or deselect them. Selected: <b>${selected.size}</b>`,
     parse_mode: 'HTML',
@@ -410,7 +439,7 @@ export async function showSchedulePlatformPicker(chatId, userId, schedule, catId
   });
 }
 
-export async function showScheduleLanguagePicker(chatId, schedule) {
+export async function showScheduleLanguagePicker(chatId, schedule, callbackQuery = null) {
   const selectedCount = parseAutoPostPlatforms(schedule.source_platform).length;
   const sid = schedule.id;
 
@@ -428,7 +457,7 @@ export async function showScheduleLanguagePicker(chatId, schedule) {
     ]
   ];
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `🌐 <b>Select Translation Language:</b>\n\nChannel: <code>${schedule.channel_id}</code>\nSelected sources: <b>${selectedCount}</b>`,
     parse_mode: 'HTML',
@@ -436,7 +465,7 @@ export async function showScheduleLanguagePicker(chatId, schedule) {
   });
 }
 
-export async function showScheduleIntervalPicker(chatId, schedule) {
+export async function showScheduleIntervalPicker(chatId, schedule, callbackQuery = null) {
   const sid = schedule.id;
   const keyboard = [
     [
@@ -455,7 +484,7 @@ export async function showScheduleIntervalPicker(chatId, schedule) {
     ]
   ];
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `⏱️ <b>Change Auto Post Interval</b>\n\nChannel: <code>${schedule.channel_id}</code>\n\nChoose how often new content should be posted:`,
     parse_mode: 'HTML',
@@ -463,7 +492,7 @@ export async function showScheduleIntervalPicker(chatId, schedule) {
   });
 }
 
-export async function showRepetitiveIntervalPicker(chatId, channelId, isUpdate = false) {
+export async function showRepetitiveIntervalPicker(chatId, channelId, isUpdate = false, callbackQuery = null) {
   const customPrefix = isUpdate ? 'custom_rep_task_update' : 'custom_rep_task_setup';
   const actionPrefix = isUpdate ? 'rep_up_ivl' : 'rep_st_ivl';
 
@@ -488,7 +517,7 @@ export async function showRepetitiveIntervalPicker(chatId, channelId, isUpdate =
     ]
   ];
 
-  await api.sendMessage({
+  await editOrReply(callbackQuery, {
     chat_id: chatId,
     text: `⏱️ <b>Repetitive Task Interval</b>\n\nChannel: <code>${channelId}</code>\n\nChoose how often you want this repetitive message or reminder to be posted:`,
     parse_mode: 'HTML',
